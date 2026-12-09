@@ -1,5 +1,6 @@
+
 import { useCulture } from "../hooks/useCulture";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   Bookmark,
@@ -13,6 +14,9 @@ import {
 import { useApp } from "../context/AppContext";
 import { PageTitle, Empty, AsyncState } from "../components/UI";
 import { formatDate } from "../utils/storage";
+
+const PROFILE_USER_ID = 1;
+
 export default function Profile() {
   const {
     data,
@@ -23,16 +27,126 @@ export default function Profile() {
     toggleFavorite,
     notify,
   } = useApp();
-  const [name, setName] = useState(data.profile.name),
-    [bio, setBio] = useState(data.profile.bio);
+
+  const [name, setName] = useState(data.profile?.name || "");
+  const [bio, setBio] = useState(data.profile?.bio || "");
+  const [contactNumber, setContactNumber] = useState("");
+  const [loadingProfile, setLoadingProfile] = useState(true);
+  const [saving, setSaving] = useState(false);
+
   const culture = useCulture();
+
+  // Load profile from MySQL
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadProfile() {
+      try {
+        const response = await fetch(
+          `/api/users/${PROFILE_USER_ID}`
+        );
+
+        const result = await response.json();
+
+        if (!response.ok) {
+          throw new Error(result.message || "Could not load profile");
+        }
+
+        if (cancelled) return;
+
+        const displayName = result.display_name || "";
+        const userBio = result.bio || "";
+        const phone = result.contact_number || "";
+
+        setName(displayName);
+        setBio(userBio);
+        setContactNumber(phone);
+
+        update((current) => ({
+          ...current,
+          profile: {
+            name: displayName,
+            bio: userBio,
+          },
+        }));
+
+      } catch (error) {
+        if (!cancelled) {
+          console.error("Profile loading error:", error);
+          notify(error.message || "Could not load profile.");
+        }
+      } finally {
+        if (!cancelled) {
+          setLoadingProfile(false);
+        }
+      }
+    }
+
+    loadProfile();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Save profile to MySQL
+  async function saveProfile(e) {
+    e.preventDefault();
+
+    if (contactNumber.trim().length > 15) {
+      notify("Contact number cannot exceed 15 characters.");
+      return;
+    }
+
+    setSaving(true);
+
+    try {
+      const response = await fetch(
+        `/api/users/${PROFILE_USER_ID}`,
+        {
+          method: "PUT",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            display_name: name.trim(),
+            bio: bio.trim(),
+            contact_number: contactNumber.trim(),
+          }),
+        }
+      );
+
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(result.message || result.error || "Profile save failed");
+      }
+
+      update((current) => ({
+        ...current,
+        profile: {
+          name: name.trim(),
+          bio: bio.trim(),
+        },
+      }));
+
+      notify("Profile successfully saved to database!");
+
+    } catch (error) {
+      console.error("Profile saving error:", error);
+      notify(error.message || "Could not save profile.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   const favoriteItems = [
     ...(culture.data?.language.spoken || []).flatMap((l) =>
       l.phrases.map((p, i) => ({
         id: `phrase:${l.name}:${i}`,
         title: p.local,
         description: p.phrase,
-      })),
+      }))
     ),
     ...(culture.data?.festivals.items || []).map((p, i) => ({
       id: `festival:${i}`,
@@ -40,38 +154,98 @@ export default function Profile() {
       description: p.season,
     })),
   ].filter((p) => data.favorites.includes(p.id));
+
   function exportData() {
     const blob = new Blob([JSON.stringify(data, null, 2)], {
       type: "application/json",
     });
+
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
+
     a.href = url;
     a.download = "roachgrid-local-data.json";
     a.click();
+
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+
     notify("Local data export downloaded.");
   }
+
+  async function clearProfile() {
+    const confirmed = window.confirm(
+      "Clear your profile name, bio and contact number from the database? Your saved places, cultural favorites and community updates will remain."
+    );
+
+    if (!confirmed) return;
+
+    try {
+      const response = await fetch(
+        `/api/users/${PROFILE_USER_ID}`,
+        {
+          method: "PUT",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            display_name: "",
+            bio: "",
+            contact_number: "",
+          }),
+        }
+      );
+
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(result.message || result.error || "Could not clear profile");
+      }
+
+      setName("");
+      setBio("");
+      setContactNumber("");
+
+      update((current) => ({
+        ...current,
+        profile: {
+          name: "",
+          bio: "",
+        },
+      }));
+
+      notify("Profile details cleared from database.");
+
+    } catch (error) {
+      console.error("Profile clearing error:", error);
+      notify(error.message || "Could not clear profile.");
+    }
+  }
+
   return (
     <>
       <PageTitle
         eyebrow="MAKE IT YOUR OWN"
         title="Your little corner of the grid."
-        description="No account, no sync. Your profile and activity live in this browser."
+        description="Manage your profile and RoachGrid activity in one place."
       />
+
       <section className="profile-banner">
         <span className="profile-avatar">
           <UserRound size={36} />
         </span>
+
         <div>
-          <h2>{data.profile.name || "Hello, local explorer."}</h2>
+          <h2>{name || "Hello, local explorer."}</h2>
+
           <p>
-            {data.profile.bio ||
+            {bio ||
               "A fresh perspective starts with a little curiosity."}
           </p>
-          <span className="badge">Browser-local profile</span>
+
+          <span className="badge">Database-connected profile</span>
         </div>
       </section>
+
       <div className="stats-grid">
         {[
           [Bookmark, data.saved.length, "Saved places"],
@@ -85,23 +259,15 @@ export default function Profile() {
           </div>
         ))}
       </div>
+
       <div className="profile-grid">
         <section className="panel">
           <h2>Your preferences</h2>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (
-                update((d) => ({
-                  ...d,
-                  profile: { name: name.trim(), bio: bio.trim() },
-                }))
-              )
-                notify("Profile saved in this browser.");
-            }}
-          >
+
+          <form onSubmit={saveProfile}>
             <label>
               Display name
+
               <input
                 value={name}
                 onChange={(e) => setName(e.target.value)}
@@ -109,8 +275,10 @@ export default function Profile() {
                 placeholder="What should we call you?"
               />
             </label>
+
             <label>
               A little about you
+
               <textarea
                 value={bio}
                 onChange={(e) => setBio(e.target.value)}
@@ -119,8 +287,32 @@ export default function Profile() {
                 placeholder="The kind of places you love…"
               />
             </label>
-            <button className="button primary">Save preferences</button>
+
+            <label>
+              Contact number
+
+              <input
+                type="tel"
+                value={contactNumber}
+                onChange={(e) => setContactNumber(e.target.value)}
+                maxLength={15}
+                placeholder="Enter your contact number"
+              />
+            </label>
+
+            <button
+              className="button primary"
+              type="submit"
+              disabled={saving || loadingProfile}
+            >
+              {saving
+                ? "Saving..."
+                : loadingProfile
+                  ? "Loading profile..."
+                  : "Save preferences"}
+            </button>
           </form>
+
           <div className="setting-row">
             <span>
               <b>Appearance</b>
@@ -129,57 +321,46 @@ export default function Profile() {
                 device
               </small>
             </span>
+
             <button className="button" onClick={toggleTheme}>
               Switch to {theme === "dark" ? "light" : "dark"}
             </button>
           </div>
+
           <div className="data-settings">
             <h3>Your data, your device.</h3>
+
             <p>
               Maps, weather, geocoding and routing contact external providers.
-              Profile details and contributions are not uploaded. Anyone using
-              this browser can access them.
+              Your profile details are stored in the RoachGrid database.
+              This version uses a shared demo user rather than individual login
+              accounts.
             </p>
+
             <button className="text-button" onClick={exportData}>
               <Download size={15} /> Export my local data
             </button>
+
             <button
               className="text-button danger"
-              onClick={() => {
-                if (
-                  window.confirm(
-                    "Remove your local profile, saves, favorites, notes and personal emergency contacts? This cannot be undone.",
-                  )
-                ) {
-                  if (
-                    update(() => ({
-                      profile: { name: "", bio: "" },
-                      saved: [],
-                      favorites: [],
-                      updates: [],
-                    }))
-                  ) {
-                    setName("");
-                    setBio("");
-                    notify(
-                      "Local profile and activity cleared. Theme and API caches retained.",
-                    );
-                  }
-                }
-              }}
+              onClick={clearProfile}
+              disabled={saving || loadingProfile}
             >
-              <Trash2 size={15} /> Clear profile & activity
+              <Trash2 size={15} /> Clear profile details
             </button>
           </div>
         </section>
+
         <div>
           <section className="panel">
             <div className="section-heading">
               <h2>Saved places</h2>
+
               <Link className="text-button" to="/explore">
                 Explore <ArrowUpRight size={14} />
               </Link>
             </div>
+
             {!data.saved.length ? (
               <Empty title="Keep your next find.">
                 Save places from Explore to come back to them.
@@ -191,6 +372,7 @@ export default function Profile() {
                     <b>{p.name}</b>
                     <small>{p.address || p.category}</small>
                   </Link>
+
                   <button
                     className="icon-btn"
                     aria-label={`Remove ${p.name}`}
@@ -202,20 +384,27 @@ export default function Profile() {
               ))
             )}
           </section>
+
           <section className="panel">
             <h2>Cultural favorites</h2>
+
             <AsyncState state={culture} />
-            {!culture.loading && !culture.error && !favoriteItems.length && (
-              <Empty title="Words worth keeping.">
-                Favorite a phrase or festival from Culture.
-              </Empty>
-            )}
+
+            {!culture.loading &&
+              !culture.error &&
+              !favoriteItems.length && (
+                <Empty title="Words worth keeping.">
+                  Favorite a phrase or festival from Culture.
+                </Empty>
+              )}
+
             {favoriteItems.map((p) => (
               <article className="saved-row" key={p.id}>
                 <Link to="/culture">
                   <b>{p.title}</b>
                   <small>{p.description}</small>
                 </Link>
+
                 <button
                   className="icon-btn"
                   onClick={() => toggleFavorite(p.id)}
@@ -226,11 +415,13 @@ export default function Profile() {
               </article>
             ))}
           </section>
+
           <section className="panel">
             <h2>Your recent activity</h2>
+
             {!data.updates.length ? (
               <Empty title="Nothing to look back on yet.">
-                Your local contributions will appear here.
+                Your contributions will appear here.
               </Empty>
             ) : (
               data.updates.slice(0, 5).map((p) => (
