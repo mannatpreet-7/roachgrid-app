@@ -171,11 +171,7 @@ export default function Explore() {
               />
               <AsyncState state={places} />
               {places.loading && (
-                <p className="micro">
-                  Searching the selected radius. A second independent OSM
-                  provider is tried automatically if the first is busy (up to
-                  about 18 seconds total).
-                </p>
+                <p className="micro">Searching nearby places…</p>
               )}
               {results.some((p) => p.stale) && (
                 <p className="accuracy-warning" role="status">
@@ -283,7 +279,14 @@ export default function Explore() {
           />
           <div className="map-footnote">
             <span>
-              © OpenStreetMap contributors · Routing by OSRM / FOSSGIS
+              © OpenStreetMap contributors · Routing by OSRM / FOSSGIS ·{" "}
+              <a
+                href="https://www.geoapify.com/"
+                target="_blank"
+                rel="noreferrer"
+              >
+                Powered by Geoapify
+              </a>
             </span>
             <a
               href="https://www.openstreetmap.org/fixthemap"

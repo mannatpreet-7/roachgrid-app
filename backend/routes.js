@@ -1,6 +1,174 @@
 
 module.exports = function registerRoutes(app, db) {
 
+    const GEOAPIFY_CATEGORIES = {
+        restaurants: "catering.restaurant",
+        cafes: "catering.cafe",
+        street_food: "catering.fast_food",
+        attractions: "tourism.attraction,entertainment.museum,tourism.sights",
+        hotels: "accommodation.hotel,accommodation.guest_house,accommodation.hostel",
+        hospitals: "healthcare.hospital,healthcare.clinic_or_praxis,healthcare.pharmacy",
+        police: "service.police",
+        fire_station: "service.fire_station",
+        ngo: "office.non_profit,office.charity,office.association,service.social_facility",
+        banks_atms: "service.financial.bank,service.financial.atm",
+        parks: "leisure.park",
+        worship: "religion.place_of_worship",
+        schools: "education.school,education.university,education.college",
+        transport: "public_transport"
+    };
+
+    // ==========================================
+    // NEARBY PLACES (GEOAPIFY)
+    // ==========================================
+
+    app.get("/api/nearby-places", async (req, res) => {
+        const lat = Number(req.query.lat);
+        const lon = Number(req.query.lon);
+        const radius = Number(req.query.radius);
+        const category =
+            typeof req.query.category === "string"
+                ? req.query.category.trim()
+                : "";
+
+        if (
+            !Number.isFinite(lat) ||
+            Math.abs(lat) > 90 ||
+            !Number.isFinite(lon) ||
+            Math.abs(lon) > 180
+        ) {
+            return res.status(400).json({
+                message: "Valid latitude and longitude are required."
+            });
+        }
+
+        if (!Number.isFinite(radius) || radius < 100 || radius > 50000) {
+            return res.status(400).json({
+                message: "Valid radius between 100 and 50000 meters is required."
+            });
+        }
+
+        const geoCategories = GEOAPIFY_CATEGORIES[category];
+
+        if (!geoCategories) {
+            return res.status(400).json({
+                message: "Choose a valid place category."
+            });
+        }
+
+        const apiKey = process.env.GEOAPIFY_API_KEY;
+
+        if (!apiKey) {
+            return res.status(500).json({
+                message: "Nearby-place service is not configured."
+            });
+        }
+
+        const params = new URLSearchParams({
+            categories: geoCategories,
+            conditions: "named",
+            filter: `circle:${lon},${lat},${Math.round(radius)}`,
+            bias: `proximity:${lon},${lat}`,
+            limit: "100",
+            apiKey
+        });
+
+        try {
+            const response = await fetch(
+                `https://api.geoapify.com/v2/places?${params.toString()}`,
+                { signal: AbortSignal.timeout(15000) }
+            );
+
+            if (!response.ok) {
+                console.error(
+                    `Geoapify Places API failed with HTTP ${response.status}`
+                );
+
+                if (response.status === 429) {
+                    return res.status(429).json({
+                        message:
+                            "Nearby-place provider rate limit reached. Please retry shortly."
+                    });
+                }
+
+                return res.status(502).json({
+                    message:
+                        "Nearby-place provider returned an error. Please try again later."
+                });
+            }
+
+            const data = await response.json();
+
+            if (!Array.isArray(data?.features)) {
+                return res.status(502).json({
+                    message: "Invalid response from nearby-place provider."
+                });
+            }
+
+            const places = data.features
+                .map((feature) => {
+                    const props = feature?.properties || {};
+                    const coords = feature?.geometry?.coordinates || [];
+                    const placeLat = Number.isFinite(props.lat)
+                        ? props.lat
+                        : Number(coords[1]);
+                    const placeLon = Number.isFinite(props.lon)
+                        ? props.lon
+                        : Number(coords[0]);
+                    const raw = props.datasource?.raw;
+                    const osmType = {
+                        n: "node",
+                        w: "way",
+                        r: "relation"
+                    }[raw?.osm_type];
+                    const id =
+                        osmType && raw?.osm_id
+                            ? `${osmType}/${raw.osm_id}`
+                            : String(
+                                  props.place_id ||
+                                      `${placeLat}:${placeLon}:${props.name || ""}`
+                              ).slice(0, 100);
+
+                    return {
+                        id,
+                        name: props.name || "",
+                        lat: placeLat,
+                        lon: placeLon,
+                        category,
+                        address:
+                            [props.street, props.city]
+                                .filter(Boolean)
+                                .join(", ") ||
+                            props.address_line2 ||
+                            "",
+                        source: "geoapify",
+                        fetchedAt: Date.now()
+                    };
+                })
+                .filter(
+                    (place) =>
+                        place.name &&
+                        Number.isFinite(place.lat) &&
+                        Number.isFinite(place.lon)
+                );
+
+            res.json(places);
+        } catch (error) {
+            const timedOut = error?.name === "TimeoutError";
+            console.error(
+                timedOut
+                    ? "Geoapify Places API request timed out"
+                    : "Geoapify Places API request failed"
+            );
+
+            res.status(timedOut ? 504 : 502).json({
+                message: timedOut
+                    ? "Nearby-place provider took too long. Please retry."
+                    : "Could not reach nearby-place provider. Please try again later."
+            });
+        }
+    });
+
     // ==========================================
     // PLACES
     // ==========================================

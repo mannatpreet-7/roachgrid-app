@@ -78,28 +78,33 @@ describe("API validation", () => {
     );
     await expect(
       getPlaces({ lat: 31, lon: 75 }, 2000, "cafes"),
-    ).rejects.toThrow("Nearby-place providers");
+    ).rejects.toThrow("Invalid places response");
   });
-  it("maps OSM ways and filters unnamed records", async () => {
+  it("filters unnamed records and maps valid backend places", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue({
         ok: true,
-        json: async () => ({
-          elements: [
-            {
-              type: "way",
-              id: 1,
-              center: { lat: 31, lon: 75 },
-              tags: { name: "Park" },
-            },
-            { type: "node", id: 2, lat: 31, lon: 75, tags: {} },
-          ],
-        }),
+        json: async () => [
+          {
+            id: "way/1",
+            name: "Park",
+            lat: 31,
+            lon: 75,
+            category: "parks",
+            address: "Mall Road",
+            source: "geoapify",
+          },
+          { id: "node/2", name: "", lat: 31, lon: 75 },
+        ],
       }),
     );
     expect(await getPlaces({ lat: 31, lon: 75 }, 2000, "parks")).toEqual([
-      expect.objectContaining({ id: "way/1", name: "Park" }),
+      expect.objectContaining({
+        id: "way/1",
+        name: "Park",
+        source: "geoapify",
+      }),
     ]);
   });
   it("rejects route failures rather than inventing estimates", async () => {
@@ -176,48 +181,76 @@ describe("new reliability and environment contracts", () => {
     expect([a, b]).toEqual([42, 42]);
     expect(loader).toHaveBeenCalledTimes(1);
   });
-  it("falls back after a primary failure and removes out-of-radius places", async () => {
-    const fetcher = vi
-      .fn()
-      .mockResolvedValueOnce({ ok: false, status: 502 })
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({
-          elements: [
-            { type: "node", id: 3, lat: 30, lon: 76, tags: { name: "Nearby" } },
-            {
-              type: "node",
-              id: 4,
-              lat: 40,
-              lon: 76,
-              tags: { name: "Far away" },
-            },
-          ],
-        }),
-      });
+  it("calls /api/nearby-places and removes out-of-radius places", async () => {
+    const fetcher = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      json: async () => [
+        {
+          id: "node/3",
+          name: "Nearby",
+          lat: 30,
+          lon: 76,
+          source: "geoapify",
+        },
+        {
+          id: "node/4",
+          name: "Far away",
+          lat: 40,
+          lon: 76,
+          source: "geoapify",
+        },
+      ],
+    });
     vi.stubGlobal("fetch", fetcher);
     const p = await getPlaces({ lat: 30, lon: 76 }, 1000, "cafes");
     expect(p).toHaveLength(1);
     expect(p[0].name).toBe("Nearby");
-    expect(p[0].source).toBe("overpass.private.coffee");
-    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(p[0].source).toBe("geoapify");
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(fetcher.mock.calls[0][0]).toContain(
+      "/api/nearby-places?lat=30&lon=76&radius=1000&category=cafes",
+    );
+  });
+  it("falls back to stale cache when /api/nearby-places fails", async () => {
+    const cacheKey = "roachgrid:cache:places-v3:30.01000,76.01000:2000:cafes";
+    store.set(
+      cacheKey,
+      JSON.stringify({
+        value: [{ id: "node/9", name: "Cached Cafe", lat: 30.01, lon: 76.01 }],
+        expires: Date.now() - 60000,
+      }),
+    );
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({ ok: false, status: 502 }),
+    );
+
+    const places = await getPlaces({ lat: 30.01, lon: 76.01 }, 2000, "cafes");
+    expect(places).toEqual([
+      expect.objectContaining({ name: "Cached Cafe", stale: true }),
+    ]);
+  });
+  it("rejects invalid category or coordinates before requesting", async () => {
+    const fetcher = vi.fn();
+    vi.stubGlobal("fetch", fetcher);
+    await expect(
+      getPlaces({ lat: 30, lon: 76 }, 2000, "unknown"),
+    ).rejects.toThrow("valid place category");
+    await expect(
+      getPlaces({ lat: NaN, lon: 76 }, 2000, "cafes"),
+    ).rejects.toThrow("valid location");
+    expect(fetcher).not.toHaveBeenCalled();
   });
   it("deduplicates same named objects at near-identical coordinates", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue({
         ok: true,
-        json: async () => ({
-          elements: [
-            { type: "node", id: 1, lat: 32, lon: 76, tags: { name: "Same" } },
-            {
-              type: "way",
-              id: 2,
-              center: { lat: 32, lon: 76 },
-              tags: { name: "Same" },
-            },
-          ],
-        }),
+        json: async () => [
+          { id: "node/1", name: "Same", lat: 32, lon: 76, source: "geoapify" },
+          { id: "way/2", name: "Same", lat: 32, lon: 76, source: "geoapify" },
+        ],
       }),
     );
     expect(await getPlaces({ lat: 32, lon: 76 }, 1000, "parks")).toHaveLength(
@@ -325,5 +358,134 @@ describe("multi-stop and environmental helpers", () => {
     expect(fetcher.mock.calls[0][0]).toContain("76,30;76.1,30.1;76.2,30.2?");
     expect(fetcher.mock.calls[0][0]).toContain("alternatives=false");
     expect(r[0].legs).toHaveLength(2);
+  });
+});
+
+describe("backend /api/nearby-places", () => {
+  async function loadHandler() {
+    const { createRequire } = await import("node:module");
+    const require = createRequire(import.meta.url);
+    const registerRoutes = require("../backend/routes.js");
+    const routes = {};
+    const app = {
+      get: (path, fn) => {
+        routes[`GET ${path}`] = fn;
+      },
+      post: () => {},
+      patch: () => {},
+      put: () => {},
+      delete: () => {},
+    };
+    registerRoutes(app, {});
+    return routes["GET /api/nearby-places"];
+  }
+
+  function makeRes() {
+    const res = {
+      statusCode: 200,
+      body: null,
+      status(code) {
+        this.statusCode = code;
+        return this;
+      },
+      json(payload) {
+        this.body = payload;
+        return this;
+      },
+    };
+    return res;
+  }
+
+  it("validates coordinates, radius, and category", async () => {
+    const handler = await loadHandler();
+    const badCoords = makeRes();
+    await handler(
+      { query: { lat: "bad", lon: "76", radius: "2000", category: "cafes" } },
+      badCoords,
+    );
+    expect(badCoords.statusCode).toBe(400);
+
+    const badRadius = makeRes();
+    await handler(
+      { query: { lat: "30", lon: "76", radius: "50", category: "cafes" } },
+      badRadius,
+    );
+    expect(badRadius.statusCode).toBe(400);
+
+    const badCat = makeRes();
+    await handler(
+      { query: { lat: "30", lon: "76", radius: "2000", category: "invalid" } },
+      badCat,
+    );
+    expect(badCat.statusCode).toBe(400);
+  });
+
+  it("maps Geoapify features and never leaks API key on errors", async () => {
+    const handler = await loadHandler();
+    vi.stubEnv("GEOAPIFY_API_KEY", "test-secret-key");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          features: [
+            {
+              geometry: { coordinates: [76.594, 30.4839] },
+              properties: {
+                name: "Test Dhaba",
+                lat: 30.4839,
+                lon: 76.594,
+                street: "GT Road",
+                city: "Rajpura",
+                datasource: { raw: { osm_type: "n", osm_id: 123 } },
+              },
+            },
+          ],
+        }),
+      }),
+    );
+
+    const okRes = makeRes();
+    await handler(
+      {
+        query: {
+          lat: "30.4839",
+          lon: "76.5940",
+          radius: "5000",
+          category: "restaurants",
+        },
+      },
+      okRes,
+    );
+    expect(okRes.statusCode).toBe(200);
+    expect(okRes.body).toEqual([
+      expect.objectContaining({
+        id: "node/123",
+        name: "Test Dhaba",
+        address: "GT Road, Rajpura",
+        source: "geoapify",
+      }),
+    ]);
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValueOnce({ ok: false, status: 429 }),
+    );
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const errRes = makeRes();
+    await handler(
+      {
+        query: {
+          lat: "30.4839",
+          lon: "76.5940",
+          radius: "5000",
+          category: "restaurants",
+        },
+      },
+      errRes,
+    );
+    expect(errRes.statusCode).toBe(429);
+    expect(JSON.stringify(errRes.body)).not.toContain("test-secret-key");
+    vi.unstubAllEnvs();
   });
 });

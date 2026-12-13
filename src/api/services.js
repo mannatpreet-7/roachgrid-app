@@ -18,23 +18,6 @@ export const CATEGORIES = {
   transport: "Transport",
 };
 
-const tags = {
-  restaurants: ["amenity=restaurant"],
-  cafes: ["amenity=cafe"],
-  street_food: ["amenity=fast_food"],
-  attractions: ["tourism=attraction", "tourism=museum", "tourism=viewpoint"],
-  hotels: ["tourism=hotel", "tourism=guest_house", "tourism=hostel"],
-  hospitals: ["amenity=hospital", "amenity=clinic", "amenity=pharmacy"],
-  police: ["amenity=police"],
-  fire_station: ["amenity=fire_station"],
-  ngo: ["office=ngo", "social_facility=*"],
-  banks_atms: ["amenity=bank", "amenity=atm"],
-  parks: ["leisure=park", "leisure=garden"],
-  worship: ["amenity=place_of_worship"],
-  schools: ["amenity=school", "amenity=university", "amenity=college"],
-  transport: ["amenity=bus_station", "railway=station"],
-};
-
 // ==========================================
 // COMMON API HELPER
 // ==========================================
@@ -213,109 +196,82 @@ export function getWeather(p) {
 const pendingPlaces = new Map();
 
 export function getPlaces(p, radius, category) {
-  if (!tags[category]) {
+  if (!CATEGORIES[category]) {
     return Promise.reject(
       new Error("Choose a valid place category."),
     );
   }
 
-  const key = `places-v2:${p.lat.toFixed(5)},${p.lon.toFixed(5)}:${radius}:${category}`;
+  if (
+    !p ||
+    !Number.isFinite(p.lat) ||
+    !Number.isFinite(p.lon) ||
+    !Number.isFinite(radius) ||
+    radius <= 0
+  ) {
+    return Promise.reject(
+      new Error("Choose a valid location and radius."),
+    );
+  }
+
+  const key = `places-v3:${p.lat.toFixed(5)},${p.lon.toFixed(5)}:${radius}:${category}`;
 
   if (pendingPlaces.has(key)) {
     return pendingPlaces.get(key);
   }
 
   const job = cached(key, 1800000, async () => {
-    const clauses = tags[category]
-      .map((tag) => {
-        const [k, v] = tag.split("=");
+    const params = new URLSearchParams({
+      lat: String(p.lat),
+      lon: String(p.lon),
+      radius: String(radius),
+      category,
+    });
 
-        return `nwr["name"]${v === "*" ? `["${k}"]` : `["${k}"="${v}"]`}(around:${radius},${p.lat},${p.lon});`;
-      })
-      .join("");
+    const data = await json(`/api/nearby-places?${params.toString()}`, {
+      signal: AbortSignal.timeout(20000),
+    });
 
-    const query = `[out:json][timeout:8];(${clauses});out center tags 150;`;
-
-    const endpoints = [
-      ...new Set([
-        import.meta.env.VITE_OVERPASS_URL ||
-          "https://overpass-api.de/api/interpreter",
-        import.meta.env.VITE_OVERPASS_FALLBACK_URL ||
-          "https://overpass.private.coffee/api/interpreter",
-      ]),
-    ];
-
-    for (const endpoint of endpoints) {
-      try {
-        const d = await json(endpoint, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/x-www-form-urlencoded",
-          },
-          body: "data=" + encodeURIComponent(query),
-          signal: AbortSignal.timeout(9000),
-        });
-
-        if (!Array.isArray(d.elements)) {
-          throw new Error("Invalid places response.");
-        }
-
-        if (
-          d.remark &&
-          /timed out|runtime error|out of memory/i.test(d.remark)
-        ) {
-          throw new Error("Incomplete provider response.");
-        }
-
-        const seen = new Set();
-
-        return d.elements
-          .map((e) => ({
-            id: e.type + "/" + e.id,
-            name: e.tags?.name,
-            lat: (e.center || e).lat,
-            lon: (e.center || e).lon,
-            category,
-            address: [
-              e.tags?.["addr:street"],
-              e.tags?.["addr:city"],
-            ]
-              .filter(Boolean)
-              .join(", "),
-            source: new URL(endpoint).hostname,
-            fetchedAt: Date.now(),
-          }))
-          .filter(
-            (e) =>
-              e.name &&
-              Number.isFinite(e.lat) &&
-              Number.isFinite(e.lon) &&
-              distance(p, e) <= radius / 1000,
-          )
-          .filter((e) => {
-            const id =
-              e.name.toLowerCase() +
-              ":" +
-              e.lat.toFixed(4) +
-              ":" +
-              e.lon.toFixed(4);
-
-            if (seen.has(id)) {
-              return false;
-            }
-
-            seen.add(id);
-            return true;
-          })
-          .sort((a, b) => distance(p, a) - distance(p, b));
-      } catch (e) {
-        if (endpoint === endpoints.at(-1)) {
-          throw new Error(
-            "Nearby-place providers are temporarily busy or unreachable. Both public providers were tried. Wait a moment and retry, or use the external map search below. No location results have been invented.",
-          );
-        }
-      }
+    if (!Array.isArray(data)) {
+      throw new Error("Invalid places response.");
     }
+
+    const seen = new Set();
+
+    return data
+      .map((e) => ({
+        id: e.id,
+        name: e.name,
+        lat: Number(e.lat),
+        lon: Number(e.lon),
+        category: e.category || category,
+        address: e.address || "",
+        source: e.source || "geoapify",
+        fetchedAt: e.fetchedAt || Date.now(),
+      }))
+      .filter(
+        (e) =>
+          e.name &&
+          Number.isFinite(e.lat) &&
+          Number.isFinite(e.lon) &&
+          distance(p, e) <= radius / 1000,
+      )
+      .filter((e) => {
+        const id =
+          e.name.toLowerCase() +
+          ":" +
+          e.lat.toFixed(4) +
+          ":" +
+          e.lon.toFixed(4);
+
+        if (seen.has(id)) {
+          return false;
+        }
+
+        seen.add(id);
+        return true;
+      })
+      .sort((a, b) => distance(p, a) - distance(p, b));
   })
     .catch((error) => {
       const old = read("cache:" + key, null);
@@ -324,8 +280,8 @@ export function getPlaces(p, radius, category) {
         old?.value?.length &&
         Date.now() - old.expires < 7 * 86400000
       ) {
-        return old.value.map((p) => ({
-          ...p,
+        return old.value.map((item) => ({
+          ...item,
           stale: true,
         }));
       }

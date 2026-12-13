@@ -144,6 +144,13 @@ export default function RecommendationsPanel() {
       >
         Search this area in an external map ↗
       </a>
+      <p className="micro">
+        Nearby place discovery{" "}
+        <a href="https://www.geoapify.com/" target="_blank" rel="noreferrer">
+          Powered by Geoapify
+        </a>{" "}
+        · © OpenStreetMap contributors.
+      </p>
     </section>
   );
 }

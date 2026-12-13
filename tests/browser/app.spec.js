@@ -8,23 +8,26 @@ const weather = {
   },
   timezone: "Asia/Kolkata",
 };
-const places = {
-  elements: [
-    {
-      type: "node",
-      id: 1,
-      lat: 31.326,
-      lon: 75.576,
-      tags: { name: "Test Café" },
-    },
-    {
-      type: "way",
-      id: 2,
-      center: { lat: 31.33, lon: 75.58 },
-      tags: { name: "Test Corner" },
-    },
-  ],
-};
+const places = [
+  {
+    id: "node/1",
+    name: "Test Café",
+    lat: 31.326,
+    lon: 75.576,
+    category: "cafes",
+    address: "",
+    source: "geoapify",
+  },
+  {
+    id: "way/2",
+    name: "Test Corner",
+    lat: 31.33,
+    lon: 75.58,
+    category: "cafes",
+    address: "",
+    source: "geoapify",
+  },
+];
 async function fixtures(page) {
   await page.route("**/api.open-meteo.com/**", (r) =>
     r.fulfill({
@@ -53,7 +56,7 @@ async function fixtures(page) {
       },
     }),
   );
-  await page.route(/https:\/\/overpass[^/]+\/api\/interpreter/, (r) =>
+  await page.route("**/api/nearby-places**", (r) =>
     r.fulfill({ json: places }),
   );
   await page.route("**/tile.openstreetmap.org/**", (r) =>
@@ -263,14 +266,12 @@ test("weather failure and retry", async ({ page }) => {
 test("places failure retry empty results and no console errors", async ({
   page,
 }) => {
-  await page.route(/https:\/\/overpass[^/]+\/api\/interpreter/, (r) =>
-    r.fulfill({ status: 502, json: {} }),
+  await page.route("**/api/nearby-places**", (r) =>
+    r.fulfill({ status: 502, json: { message: "Provider returned HTTP 502" } }),
   );
   await page.goto("/explore");
-  await expect(page.getByRole("alert")).toContainText("Nearby-place providers");
-  await page.route(/https:\/\/overpass[^/]+\/api\/interpreter/, (r) =>
-    r.fulfill({ json: { elements: [] } }),
-  );
+  await expect(page.getByRole("alert")).toContainText("502");
+  await page.route("**/api/nearby-places**", (r) => r.fulfill({ json: [] }));
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(
     page.getByText("No places found", { exact: true }),
@@ -393,21 +394,20 @@ test("keyboard skip navigation and populated mobile form layout", async ({
   ).toBe(false);
 });
 
-test("fallback provider recovers a failed primary search", async ({ page }) => {
-  await page.route("**/overpass-api.de/**", (r) =>
-    r.fulfill({ status: 502, body: "busy" }),
-  );
+test("caches nearby places and recovers from stale cache when backend is busy", async ({
+  page,
+}) => {
   await page.goto("/explore");
   await expect(page.locator(".place-card")).toHaveCount(2);
   const source = await page.evaluate(
     () =>
       JSON.parse(
         localStorage.getItem(
-          "roachgrid:cache:places-v2:31.32600,75.57600:2000:cafes",
+          "roachgrid:cache:places-v3:31.32600,75.57600:2000:cafes",
         ),
       ).value[0].source,
   );
-  expect(source).toBe("overpass.private.coffee");
+  expect(source).toBe("geoapify");
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
@@ -581,8 +581,8 @@ test("Ambala editorial recommendations stay available during live provider outag
       JSON.stringify({ lat: 30.378, lon: 76.78, label: "Ambala" }),
     ),
   );
-  await page.route(/https:\/\/overpass[^/]+\/api\/interpreter/, (r) =>
-    r.fulfill({ status: 502, body: "busy" }),
+  await page.route("**/api/nearby-places**", (r) =>
+    r.fulfill({ status: 502, json: { message: "Provider returned HTTP 502" } }),
   );
   await page.goto("/updates");
   await page
@@ -594,7 +594,7 @@ test("Ambala editorial recommendations stay available during live provider outag
   await expect(
     page.getByRole("heading", { name: "Ambika Mata Temple" }),
   ).toBeVisible();
-  await expect(page.getByRole("alert")).toContainText("Nearby-place providers");
+  await expect(page.getByRole("alert")).toContainText("502");
 });
 
 test("multi-stop planner sends ordered coordinates and can compare actual alternatives", async ({
