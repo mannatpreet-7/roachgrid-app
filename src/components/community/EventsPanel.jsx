@@ -89,7 +89,7 @@ export default function EventsPanel() {
           <article className="resource-card" key={e.id}>
             <span className="badge">
               {e.local
-                ? "Unverified · browser-local event"
+                ? "Unverified · community event"
                 : "Sourced listing · check organizer"}
             </span>
             <h3>{e.title}</h3>
@@ -124,9 +124,9 @@ export default function EventsPanel() {
       </div>
       {!feed.loading && !events.length && (
         <Empty title="No sourced upcoming events in this radius">
-          Coverage is limited. Increase the radius, add a dated browser-local
-          event, or check the external listings below. No festivals or events
-          have been invented.
+          Coverage is limited. Increase the radius, add a dated community event,
+          or check the external listings below. No festivals or events have been
+          invented.
         </Empty>
       )}
       <a

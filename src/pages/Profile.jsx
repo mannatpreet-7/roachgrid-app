@@ -1,4 +1,3 @@
-
 import { useCulture } from "../hooks/useCulture";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
@@ -11,11 +10,10 @@ import {
   Trash2,
   Download,
 } from "lucide-react";
+import { getUserProfile, saveUserProfile } from "../api/services";
 import { useApp } from "../context/AppContext";
 import { PageTitle, Empty, AsyncState } from "../components/UI";
 import { formatDate } from "../utils/storage";
-
-const PROFILE_USER_ID = 1;
 
 export default function Profile() {
   const {
@@ -36,53 +34,45 @@ export default function Profile() {
 
   const culture = useCulture();
 
+  function syncProfileState(displayName, userBio, phone = "") {
+    setName(displayName);
+    setBio(userBio);
+    setContactNumber(phone);
+
+    update((current) => ({
+      ...current,
+      profile: {
+        name: displayName,
+        bio: userBio,
+      },
+    }));
+  }
+
   // Load profile from MySQL
   useEffect(() => {
     let cancelled = false;
 
-    async function loadProfile() {
-      try {
-        const response = await fetch(
-          `/api/users/${PROFILE_USER_ID}`
-        );
-
-        const result = await response.json();
-
-        if (!response.ok) {
-          throw new Error(result.message || "Could not load profile");
-        }
-
+    getUserProfile()
+      .then((result) => {
         if (cancelled) return;
 
-        const displayName = result.display_name || "";
-        const userBio = result.bio || "";
-        const phone = result.contact_number || "";
-
-        setName(displayName);
-        setBio(userBio);
-        setContactNumber(phone);
-
-        update((current) => ({
-          ...current,
-          profile: {
-            name: displayName,
-            bio: userBio,
-          },
-        }));
-
-      } catch (error) {
+        syncProfileState(
+          result.display_name || "",
+          result.bio || "",
+          result.contact_number || "",
+        );
+      })
+      .catch((error) => {
         if (!cancelled) {
           console.error("Profile loading error:", error);
           notify(error.message || "Could not load profile.");
         }
-      } finally {
+      })
+      .finally(() => {
         if (!cancelled) {
           setLoadingProfile(false);
         }
-      }
-    }
-
-    loadProfile();
+      });
 
     return () => {
       cancelled = true;
@@ -100,38 +90,24 @@ export default function Profile() {
 
     setSaving(true);
 
+    const nextProfile = {
+      display_name: name.trim(),
+      bio: bio.trim(),
+      contact_number: contactNumber.trim(),
+    };
+
     try {
-      const response = await fetch(
-        `/api/users/${PROFILE_USER_ID}`,
-        {
-          method: "PUT",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            display_name: name.trim(),
-            bio: bio.trim(),
-            contact_number: contactNumber.trim(),
-          }),
-        }
-      );
-
-      const result = await response.json();
-
-      if (!response.ok) {
-        throw new Error(result.message || result.error || "Profile save failed");
-      }
+      await saveUserProfile(nextProfile);
 
       update((current) => ({
         ...current,
         profile: {
-          name: name.trim(),
-          bio: bio.trim(),
+          name: nextProfile.display_name,
+          bio: nextProfile.bio,
         },
       }));
 
       notify("Profile successfully saved to database!");
-
     } catch (error) {
       console.error("Profile saving error:", error);
       notify(error.message || "Could not save profile.");
@@ -146,7 +122,7 @@ export default function Profile() {
         id: `phrase:${l.name}:${i}`,
         title: p.local,
         description: p.phrase,
-      }))
+      })),
     ),
     ...(culture.data?.festivals.items || []).map((p, i) => ({
       id: `festival:${i}`,
@@ -174,47 +150,21 @@ export default function Profile() {
 
   async function clearProfile() {
     const confirmed = window.confirm(
-      "Clear your profile name, bio and contact number from the database? Your saved places, cultural favorites and community updates will remain."
+      "Clear your profile name, bio and contact number from the database? Your saved places, cultural favorites and community updates will remain.",
     );
 
     if (!confirmed) return;
 
     try {
-      const response = await fetch(
-        `/api/users/${PROFILE_USER_ID}`,
-        {
-          method: "PUT",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            display_name: "",
-            bio: "",
-            contact_number: "",
-          }),
-        }
-      );
+      await saveUserProfile({
+        display_name: "",
+        bio: "",
+        contact_number: "",
+      });
 
-      const result = await response.json();
-
-      if (!response.ok) {
-        throw new Error(result.message || result.error || "Could not clear profile");
-      }
-
-      setName("");
-      setBio("");
-      setContactNumber("");
-
-      update((current) => ({
-        ...current,
-        profile: {
-          name: "",
-          bio: "",
-        },
-      }));
+      syncProfileState("", "", "");
 
       notify("Profile details cleared from database.");
-
     } catch (error) {
       console.error("Profile clearing error:", error);
       notify(error.message || "Could not clear profile.");
@@ -237,10 +187,7 @@ export default function Profile() {
         <div>
           <h2>{name || "Hello, local explorer."}</h2>
 
-          <p>
-            {bio ||
-              "A fresh perspective starts with a little curiosity."}
-          </p>
+          <p>{bio || "A fresh perspective starts with a little curiosity."}</p>
 
           <span className="badge">Database-connected profile</span>
         </div>
@@ -267,7 +214,6 @@ export default function Profile() {
           <form onSubmit={saveProfile}>
             <label>
               Display name
-
               <input
                 value={name}
                 onChange={(e) => setName(e.target.value)}
@@ -278,7 +224,6 @@ export default function Profile() {
 
             <label>
               A little about you
-
               <textarea
                 value={bio}
                 onChange={(e) => setBio(e.target.value)}
@@ -290,7 +235,6 @@ export default function Profile() {
 
             <label>
               Contact number
-
               <input
                 type="tel"
                 value={contactNumber}
@@ -332,8 +276,8 @@ export default function Profile() {
 
             <p>
               Maps, weather, geocoding and routing contact external providers.
-              Your profile details are stored in the RoachGrid database.
-              This version uses a shared demo user rather than individual login
+              Your profile details are stored in the RoachGrid database. This
+              version uses a shared demo user rather than individual login
               accounts.
             </p>
 
@@ -390,13 +334,11 @@ export default function Profile() {
 
             <AsyncState state={culture} />
 
-            {!culture.loading &&
-              !culture.error &&
-              !favoriteItems.length && (
-                <Empty title="Words worth keeping.">
-                  Favorite a phrase or festival from Culture.
-                </Empty>
-              )}
+            {!culture.loading && !culture.error && !favoriteItems.length && (
+              <Empty title="Words worth keeping.">
+                Favorite a phrase or festival from Culture.
+              </Empty>
+            )}
 
             {favoriteItems.map((p) => (
               <article className="saved-row" key={p.id}>

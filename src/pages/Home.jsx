@@ -292,12 +292,12 @@ export default function Home() {
                     {p.type} · {formatDate(p.createdAt)}
                   </p>
                 </div>
-                <span className="badge">Local only</span>
+                <span className="badge">Unverified</span>
               </article>
             ))
           ) : (
             <Empty title="Every neighborhood starts with a story.">
-              Add your first browser-local note or safety report in Updates.
+              Add your first note or safety report in Updates.
             </Empty>
           )}
         </div>

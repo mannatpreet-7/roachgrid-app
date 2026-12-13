@@ -1,6 +1,30 @@
 
 module.exports = function registerRoutes(app, db) {
 
+    function parseId(value) {
+        const id = Number(value);
+        return Number.isInteger(id) && id > 0 ? id : null;
+    }
+
+    function parseFavorite(body) {
+        const userId = parseId(body?.user_id);
+        const contentType = body?.content_type;
+        const contentKey =
+            typeof body?.content_key === "string"
+                ? body.content_key.trim()
+                : "";
+
+        if (
+            !userId ||
+            !["phrase", "festival"].includes(contentType) ||
+            !contentKey
+        ) {
+            return null;
+        }
+
+        return { userId, contentType, contentKey };
+    }
+
     const GEOAPIFY_CATEGORIES = {
         restaurants: "catering.restaurant",
         cafes: "catering.cafe",
@@ -208,7 +232,11 @@ module.exports = function registerRoutes(app, db) {
             };
 
             const category_id = categoryMap[category] || null;
-            const source = "OpenStreetMap";
+            // Match existing places.source DB values ('OpenStreetMap', 'RoachGridDemo').
+            const source =
+                req.body?.source === "RoachGridDemo"
+                    ? "RoachGridDemo"
+                    : "OpenStreetMap";
 
             const [existing] = await db.query(
                 `SELECT place_id FROM places
@@ -264,7 +292,8 @@ module.exports = function registerRoutes(app, db) {
 
             res.json(rows);
         } catch (error) {
-            res.status(500).json({ error: error.message });
+            console.error("Get places error:", error);
+            res.status(500).json({ message: "Could not load places" });
         }
     });
 
@@ -276,7 +305,8 @@ module.exports = function registerRoutes(app, db) {
 
             res.json(rows);
         } catch (error) {
-            res.status(500).json({ error: error.message });
+            console.error("Get categories error:", error);
+            res.status(500).json({ message: "Could not load categories" });
         }
     });
 
@@ -287,57 +317,87 @@ module.exports = function registerRoutes(app, db) {
 
     app.get("/api/users/:userId/saved-places", async (req, res) => {
         try {
+            const userId = parseId(req.params.userId);
+
+            if (!userId) {
+                return res.status(400).json({
+                    message: "Valid user ID is required"
+                });
+            }
+
             const [rows] = await db.query(`
                 SELECT p.*, c.category_name
                 FROM saved_places sp
                 JOIN places p ON sp.place_id = p.place_id
                 LEFT JOIN categories c ON p.category_id = c.category_id
                 WHERE sp.user_id = ?
-            `, [req.params.userId]);
+            `, [userId]);
 
             res.json(rows);
         } catch (error) {
-            res.status(500).json({ error: error.message });
+            console.error("Get saved places error:", error);
+            res.status(500).json({ message: "Could not load saved places" });
         }
     });
 
     app.post("/api/saved-places", async (req, res) => {
         try {
-            const { user_id, place_id } = req.body;
+            const userId = parseId(req.body?.user_id);
+            const placeId = parseId(req.body?.place_id);
 
-            if (!user_id || !place_id) {
+            if (!userId || !placeId) {
                 return res.status(400).json({
-                    message: "user_id and place_id are required"
+                    message: "Valid user_id and place_id are required"
                 });
+            }
+
+            const [existing] = await db.query(
+                `SELECT 1 FROM saved_places
+                 WHERE user_id = ? AND place_id = ?
+                 LIMIT 1`,
+                [userId, placeId]
+            );
+
+            if (existing.length) {
+                return res.json({ message: "Place already saved" });
             }
 
             await db.query(
                 `INSERT INTO saved_places (user_id, place_id)
                  VALUES (?, ?)`,
-                [user_id, place_id]
+                [userId, placeId]
             );
 
             res.status(201).json({
                 message: "Place saved"
             });
         } catch (error) {
-            res.status(500).json({ error: error.message });
+            console.error("Save place error:", error);
+            res.status(500).json({ message: "Could not save place" });
         }
     });
 
     app.delete("/api/saved-places", async (req, res) => {
         try {
-            const { user_id, place_id } = req.body;
+            const userId = parseId(req.body?.user_id);
+            const placeId = parseId(req.body?.place_id);
+
+            if (!userId || !placeId) {
+                return res.status(400).json({
+                    message: "Valid user_id and place_id are required"
+                });
+            }
 
             await db.query(
                 `DELETE FROM saved_places
                  WHERE user_id = ? AND place_id = ?`,
-                [user_id, place_id]
+                [userId, placeId]
             );
 
             res.json({ message: "Place removed" });
         } catch (error) {
-            res.status(500).json({ error: error.message });
+            console.error("Remove saved place error:", error);
+            res.status(500).json({ message: "Could not remove saved place" });
         }
     });
 
@@ -348,38 +408,47 @@ module.exports = function registerRoutes(app, db) {
 
     app.get("/api/users/:userId/cultural-favorites", async (req, res) => {
         try {
+            const userId = parseId(req.params.userId);
+
+            if (!userId) {
+                return res.status(400).json({
+                    message: "Valid user ID is required"
+                });
+            }
+
             const [rows] = await db.query(
                 `SELECT * FROM cultural_favorites
                  WHERE user_id = ?`,
-                [req.params.userId]
+                [userId]
             );
 
             res.json(rows);
         } catch (error) {
-            res.status(500).json({ error: error.message });
+            console.error("Get cultural favorites error:", error);
+            res.status(500).json({
+                message: "Could not load cultural favorites"
+            });
         }
     });
 
     app.post("/api/cultural-favorites", async (req, res) => {
         try {
-            const { user_id, content_type, content_key } = req.body;
+            const favorite = parseFavorite(req.body);
 
-            if (
-                !user_id ||
-                !["phrase", "festival"].includes(content_type) ||
-                !content_key
-            ) {
+            if (!favorite) {
                 return res.status(400).json({
                     message: "Valid favorite details are required"
                 });
             }
+
+            const { userId, contentType, contentKey } = favorite;
 
             const [existing] = await db.query(
                 `SELECT favorite_id FROM cultural_favorites
                  WHERE user_id = ?
                  AND content_type = ?
                  AND content_key = ?`,
-                [user_id, content_type, content_key]
+                [userId, contentType, contentKey]
             );
 
             if (existing.length) {
@@ -390,7 +459,7 @@ module.exports = function registerRoutes(app, db) {
                 `INSERT INTO cultural_favorites
                  (user_id, content_type, content_key)
                  VALUES (?, ?, ?)`,
-                [user_id, content_type, content_key]
+                [userId, contentType, contentKey]
             );
 
             res.status(201).json({
@@ -407,24 +476,22 @@ module.exports = function registerRoutes(app, db) {
 
     app.delete("/api/cultural-favorites", async (req, res) => {
         try {
-            const { user_id, content_type, content_key } = req.body;
+            const favorite = parseFavorite(req.body);
 
-            if (
-                !user_id ||
-                !["phrase", "festival"].includes(content_type) ||
-                !content_key
-            ) {
+            if (!favorite) {
                 return res.status(400).json({
                     message: "Valid favorite details are required"
                 });
             }
+
+            const { userId, contentType, contentKey } = favorite;
 
             await db.query(
                 `DELETE FROM cultural_favorites
                  WHERE user_id = ?
                  AND content_type = ?
                  AND content_key = ?`,
-                [user_id, content_type, content_key]
+                [userId, contentType, contentKey]
             );
 
             res.json({
@@ -458,7 +525,7 @@ module.exports = function registerRoutes(app, db) {
 
         } catch (error) {
             console.error("Get updates error:", error);
-            res.status(500).json({ error: error.message });
+            res.status(500).json({ message: "Could not load updates" });
         }
     });
 
@@ -466,9 +533,9 @@ module.exports = function registerRoutes(app, db) {
     // Add a community update
     app.post("/api/updates", async (req, res) => {
         try {
+            const userId = parseId(req.body?.user_id);
+            const typeId = parseId(req.body?.type_id);
             const {
-                user_id,
-                type_id,
                 title,
                 description,
                 location,
@@ -478,7 +545,7 @@ module.exports = function registerRoutes(app, db) {
                 longitude
             } = req.body;
 
-            if (!user_id || !type_id || !title || !description) {
+            if (!userId || !typeId || !title || !description) {
                 return res.status(400).json({
                     message: "Required fields are missing"
                 });
@@ -508,8 +575,8 @@ module.exports = function registerRoutes(app, db) {
                  severity, event_date, latitude, longitude)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             `, [
-                user_id,
-                type_id,
+                userId,
+                typeId,
                 title,
                 description,
                 location || null,
@@ -526,7 +593,7 @@ module.exports = function registerRoutes(app, db) {
 
         } catch (error) {
             console.error("Update creation error:", error);
-            res.status(500).json({ error: error.message });
+            res.status(500).json({ message: "Could not save update" });
         }
     });
 
@@ -534,6 +601,14 @@ module.exports = function registerRoutes(app, db) {
     // Change community update status
     app.patch("/api/updates/:updateId/status", async (req, res) => {
         try {
+            const updateId = parseId(req.params.updateId);
+
+            if (!updateId) {
+                return res.status(400).json({
+                    message: "Valid update ID is required"
+                });
+            }
+
             const { status } = req.body;
 
             if (!["open", "resolved"].includes(status)) {
@@ -546,7 +621,7 @@ module.exports = function registerRoutes(app, db) {
                 `UPDATE updates
                  SET status = ?
                  WHERE update_id = ?`,
-                [status, req.params.updateId]
+                [status, updateId]
             );
 
             if (!result.affectedRows) {
@@ -561,7 +636,7 @@ module.exports = function registerRoutes(app, db) {
 
         } catch (error) {
             console.error("Update status error:", error);
-            res.status(500).json({ error: error.message });
+            res.status(500).json({ message: "Could not update status" });
         }
     });
 
@@ -569,10 +644,18 @@ module.exports = function registerRoutes(app, db) {
     // Delete a community update
     app.delete("/api/updates/:updateId", async (req, res) => {
         try {
+            const updateId = parseId(req.params.updateId);
+
+            if (!updateId) {
+                return res.status(400).json({
+                    message: "Valid update ID is required"
+                });
+            }
+
             const [result] = await db.query(
                 `DELETE FROM updates
                  WHERE update_id = ?`,
-                [req.params.updateId]
+                [updateId]
             );
 
             if (!result.affectedRows) {
@@ -587,7 +670,7 @@ module.exports = function registerRoutes(app, db) {
 
         } catch (error) {
             console.error("Update deletion error:", error);
-            res.status(500).json({ error: error.message });
+            res.status(500).json({ message: "Could not delete update" });
         }
     });
 
@@ -598,12 +681,20 @@ module.exports = function registerRoutes(app, db) {
 
     app.get("/api/users/:userId", async (req, res) => {
         try {
+            const userId = parseId(req.params.userId);
+
+            if (!userId) {
+                return res.status(400).json({
+                    message: "Valid user ID is required"
+                });
+            }
+
             const [rows] = await db.query(`
                 SELECT user_id, email, display_name, bio,
                        contact_number, created_at
                 FROM users
                 WHERE user_id = ?
-            `, [req.params.userId]);
+            `, [userId]);
 
             if (!rows.length) {
                 return res.status(404).json({
@@ -615,13 +706,21 @@ module.exports = function registerRoutes(app, db) {
 
         } catch (error) {
             console.error("Get profile error:", error);
-            res.status(500).json({ error: error.message });
+            res.status(500).json({ message: "Could not load profile" });
         }
     });
 
 
     app.put("/api/users/:userId", async (req, res) => {
         try {
+            const userId = parseId(req.params.userId);
+
+            if (!userId) {
+                return res.status(400).json({
+                    message: "Valid user ID is required"
+                });
+            }
+
             const {
                 display_name,
                 bio,
@@ -631,7 +730,7 @@ module.exports = function registerRoutes(app, db) {
             // Check that the user exists first
             const [users] = await db.query(
                 `SELECT user_id FROM users WHERE user_id = ?`,
-                [req.params.userId]
+                [userId]
             );
 
             if (!users.length) {
@@ -650,7 +749,7 @@ module.exports = function registerRoutes(app, db) {
                 display_name || null,
                 bio || null,
                 contact_number || null,
-                req.params.userId
+                userId
             ]);
 
             res.json({
@@ -659,7 +758,7 @@ module.exports = function registerRoutes(app, db) {
 
         } catch (error) {
             console.error("Profile update error:", error);
-            res.status(500).json({ error: error.message });
+            res.status(500).json({ message: "Could not update profile" });
         }
     });
 

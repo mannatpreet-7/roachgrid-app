@@ -1,4 +1,3 @@
-
 import {
   getSavedPlaces,
   savePlace,
@@ -9,43 +8,36 @@ import {
   getUpdates,
 } from "../api/services";
 
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 
-import {
-  read,
-  write,
-  initialData,
-  initialLocation,
-} from "../utils/storage";
+import { read, write, initialData, initialLocation } from "../utils/storage";
 
 const Context = createContext(null);
 
 export function AppProvider({ children }) {
   const [data, setData] = useState(initialData);
+  const dataRef = useRef(data);
+  dataRef.current = data;
 
   const [theme, setTheme] = useState(() =>
     read(
       "pref:theme",
-      matchMedia("(prefers-color-scheme: dark)").matches
-        ? "dark"
-        : "light",
+      matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light",
     ),
   );
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
 
   const [location, setLocationState] = useState(initialLocation);
   const [notice, setNotice] = useState("");
 
   // ==========================================
-  // THEME
+  // THEME & NOTIFICATIONS
   // ==========================================
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
-
-  // ==========================================
-  // NOTIFICATIONS
-  // ==========================================
 
   useEffect(() => {
     if (!notice) return;
@@ -56,86 +48,43 @@ export function AppProvider({ children }) {
   }, [notice]);
 
   // ==========================================
-  // LOAD SAVED PLACES FROM MYSQL
+  // LOAD INITIAL MYSQL DATA
   // ==========================================
 
   useEffect(() => {
     let active = true;
 
-    getSavedPlaces()
-      .then((saved) => {
-        if (active) {
+    const loaders = [
+      ["saved", getSavedPlaces, "saved places"],
+      ["favorites", getCulturalFavorites, "cultural favorites"],
+      ["updates", getUpdates, "community updates"],
+    ];
+
+    loaders.forEach(([field, load, label]) => {
+      load()
+        .then((value) => {
+          if (!active) return;
+
+          const next = { ...dataRef.current, [field]: value };
+          dataRef.current = next;
+
+          try {
+            write("app-v1", next);
+          } catch {
+            /* Offline cache write is optional. */
+          }
+
           setData((current) => ({
             ...current,
-            saved,
+            [field]: value,
           }));
-        }
-      })
-      .catch((error) => {
-        if (active) {
-          setNotice(
-            "Could not load saved places: " + error.message,
-          );
-        }
-      });
-
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  // ==========================================
-  // LOAD CULTURAL FAVORITES FROM MYSQL
-  // ==========================================
-
-  useEffect(() => {
-    let active = true;
-
-    getCulturalFavorites()
-      .then((favorites) => {
-        if (active) {
-          setData((current) => ({
-            ...current,
-            favorites,
-          }));
-        }
-      })
-      .catch((error) => {
-        if (active) {
-          setNotice(
-            "Could not load cultural favorites: " + error.message,
-          );
-        }
-      });
-
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  // ==========================================
-  // LOAD COMMUNITY UPDATES FROM MYSQL
-  // ==========================================
-
-  useEffect(() => {
-    let active = true;
-
-    getUpdates()
-      .then((updates) => {
-        if (active) {
-          setData((current) => ({
-            ...current,
-            updates,
-          }));
-        }
-      })
-      .catch((error) => {
-        if (active) {
-          setNotice(
-            "Could not load community updates: " + error.message,
-          );
-        }
-      });
+        })
+        .catch((error) => {
+          if (active) {
+            setNotice(`Could not load ${label}: ${error.message}`);
+          }
+        });
+    });
 
     return () => {
       active = false;
@@ -148,9 +97,10 @@ export function AppProvider({ children }) {
 
   function update(fn) {
     try {
-      const next = fn(data);
+      const next = fn(dataRef.current);
 
       write("app-v1", next);
+      dataRef.current = next;
       setData(next);
 
       return true;
@@ -161,23 +111,20 @@ export function AppProvider({ children }) {
   }
 
   // ==========================================
-  // THEME TOGGLE
+  // PREFERENCES
   // ==========================================
 
   function toggleTheme() {
     try {
-      const next = theme === "dark" ? "light" : "dark";
+      const next = themeRef.current === "dark" ? "light" : "dark";
 
       write("pref:theme", next);
+      themeRef.current = next;
       setTheme(next);
     } catch (e) {
       setNotice(e.message);
     }
   }
-
-  // ==========================================
-  // LOCATION
-  // ==========================================
 
   function setLocation(p) {
     setLocationState(p);
@@ -194,25 +141,19 @@ export function AppProvider({ children }) {
   // ==========================================
 
   async function toggleSaved(place) {
-    const existing = data.saved.find(
-      (p) => p.id === place.id,
-    );
+    const existing = dataRef.current.saved.find((p) => p.id === place.id);
 
     try {
       if (existing) {
         if (!existing.placeId) {
-          throw new Error(
-            "Saved place ID is missing. Please refresh.",
-          );
+          throw new Error("Saved place ID is missing. Please refresh.");
         }
 
         await removeSavedPlace(existing.placeId);
 
         update((d) => ({
           ...d,
-          saved: d.saved.filter(
-            (p) => p.id !== place.id,
-          ),
+          saved: d.saved.filter((p) => p.id !== place.id),
         }));
 
         setNotice("Place removed from saved places.");
@@ -221,15 +162,15 @@ export function AppProvider({ children }) {
 
         update((d) => ({
           ...d,
-          saved: [...d.saved, savedPlace],
+          saved: d.saved.some((p) => p.id === savedPlace.id)
+            ? d.saved
+            : [...d.saved, savedPlace],
         }));
 
         setNotice("Place saved successfully!");
       }
     } catch (error) {
-      setNotice(
-        error.message || "Could not update saved places.",
-      );
+      setNotice(error.message || "Could not update saved places.");
     }
   }
 
@@ -238,7 +179,7 @@ export function AppProvider({ children }) {
   // ==========================================
 
   async function toggleFavorite(id) {
-    const existing = data.favorites.includes(id);
+    const existing = dataRef.current.favorites.includes(id);
 
     try {
       if (existing) {
@@ -246,9 +187,7 @@ export function AppProvider({ children }) {
 
         update((d) => ({
           ...d,
-          favorites: d.favorites.filter(
-            (item) => item !== id,
-          ),
+          favorites: d.favorites.filter((item) => item !== id),
         }));
 
         setNotice("Favorite removed.");
@@ -257,15 +196,15 @@ export function AppProvider({ children }) {
 
         update((d) => ({
           ...d,
-          favorites: [...d.favorites, id],
+          favorites: d.favorites.includes(id)
+            ? d.favorites
+            : [...d.favorites, id],
         }));
 
         setNotice("Favorite saved successfully!");
       }
     } catch (error) {
-      setNotice(
-        error.message || "Could not update cultural favorites.",
-      );
+      setNotice(error.message || "Could not update cultural favorites.");
     }
   }
 

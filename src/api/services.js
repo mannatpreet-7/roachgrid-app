@@ -19,7 +19,7 @@ export const CATEGORIES = {
 };
 
 // ==========================================
-// COMMON API HELPER
+// COMMON API HELPERS
 // ==========================================
 
 export async function json(url, options = {}) {
@@ -43,6 +43,18 @@ export async function json(url, options = {}) {
 
     throw e;
   }
+}
+
+function sendJson(url, method, body) {
+  return json(url, {
+    method,
+    ...(body !== undefined && {
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+    }),
+  });
 }
 
 // ==========================================
@@ -193,8 +205,6 @@ export function getWeather(p) {
 // NEARBY PLACES
 // ==========================================
 
-const pendingPlaces = new Map();
-
 export function getPlaces(p, radius, category) {
   if (!CATEGORIES[category]) {
     return Promise.reject(
@@ -216,11 +226,7 @@ export function getPlaces(p, radius, category) {
 
   const key = `places-v3:${p.lat.toFixed(5)},${p.lon.toFixed(5)}:${radius}:${category}`;
 
-  if (pendingPlaces.has(key)) {
-    return pendingPlaces.get(key);
-  }
-
-  const job = cached(key, 1800000, async () => {
+  return cached(key, 1800000, async () => {
     const params = new URLSearchParams({
       lat: String(p.lat),
       lon: String(p.lon),
@@ -272,27 +278,21 @@ export function getPlaces(p, radius, category) {
         return true;
       })
       .sort((a, b) => distance(p, a) - distance(p, b));
-  })
-    .catch((error) => {
-      const old = read("cache:" + key, null);
+  }).catch((error) => {
+    const old = read("cache:" + key, null);
 
-      if (
-        old?.value?.length &&
-        Date.now() - old.expires < 7 * 86400000
-      ) {
-        return old.value.map((item) => ({
-          ...item,
-          stale: true,
-        }));
-      }
+    if (
+      old?.value?.length &&
+      Date.now() - old.expires < 7 * 86400000
+    ) {
+      return old.value.map((item) => ({
+        ...item,
+        stale: true,
+      }));
+    }
 
-      throw error;
-    })
-    .finally(() => pendingPlaces.delete(key));
-
-  pendingPlaces.set(key, job);
-
-  return job;
+    throw error;
+  });
 }
 
 // ==========================================
@@ -411,30 +411,18 @@ export async function savePlace(
   place,
   userId = DEMO_USER_ID,
 ) {
-  const result = await json("/api/places/upsert", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      external_id: place.id,
-      name: place.name,
-      category: place.category,
-      address: place.address,
-      latitude: place.lat,
-      longitude: place.lon,
-    }),
+  const result = await sendJson("/api/places/upsert", "POST", {
+    external_id: place.id,
+    name: place.name,
+    category: place.category,
+    address: place.address,
+    latitude: place.lat,
+    longitude: place.lon,
   });
 
-  await json("/api/saved-places", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      user_id: userId,
-      place_id: result.place_id,
-    }),
+  await sendJson("/api/saved-places", "POST", {
+    user_id: userId,
+    place_id: result.place_id,
   });
 
   return {
@@ -444,25 +432,28 @@ export async function savePlace(
 }
 
 // Remove a saved place from MySQL
-export async function removeSavedPlace(
+export function removeSavedPlace(
   placeId,
   userId = DEMO_USER_ID,
 ) {
-  return json("/api/saved-places", {
-    method: "DELETE",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      user_id: userId,
-      place_id: placeId,
-    }),
+  return sendJson("/api/saved-places", "DELETE", {
+    user_id: userId,
+    place_id: placeId,
   });
 }
 
 // ==========================================
 // CULTURAL FAVORITES - MYSQL
 // ==========================================
+
+function parseFavoriteId(id) {
+  const separator = id.indexOf(":");
+
+  return {
+    content_type: separator === -1 ? "" : id.slice(0, separator),
+    content_key: separator === -1 ? id : id.slice(separator + 1),
+  };
+}
 
 // Get cultural favorites from MySQL
 export async function getCulturalFavorites(
@@ -478,46 +469,24 @@ export async function getCulturalFavorites(
 }
 
 // Save a cultural favorite to MySQL
-export async function saveCulturalFavorite(
+export function saveCulturalFavorite(
   id,
   userId = DEMO_USER_ID,
 ) {
-  const separator = id.indexOf(":");
-  const content_type = id.slice(0, separator);
-  const content_key = id.slice(separator + 1);
-
-  return json("/api/cultural-favorites", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      user_id: userId,
-      content_type,
-      content_key,
-    }),
+  return sendJson("/api/cultural-favorites", "POST", {
+    user_id: userId,
+    ...parseFavoriteId(id),
   });
 }
 
 // Remove a cultural favorite from MySQL
-export async function removeCulturalFavorite(
+export function removeCulturalFavorite(
   id,
   userId = DEMO_USER_ID,
 ) {
-  const separator = id.indexOf(":");
-  const content_type = id.slice(0, separator);
-  const content_key = id.slice(separator + 1);
-
-  return json("/api/cultural-favorites", {
-    method: "DELETE",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      user_id: userId,
-      content_type,
-      content_key,
-    }),
+  return sendJson("/api/cultural-favorites", "DELETE", {
+    user_id: userId,
+    ...parseFavoriteId(id),
   });
 }
 
@@ -584,45 +553,49 @@ export async function getUpdates() {
 }
 
 // Publish a community update to MySQL
-export async function createUpdate(
+export function createUpdate(
   item,
   userId = DEMO_USER_ID,
 ) {
-  return json("/api/updates", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      user_id: userId,
-      type_id: UPDATE_TYPE_IDS[item.type] || 5,
-      title: item.title,
-      description: item.description,
-      location: item.location || null,
-      severity: item.severity || null,
-      event_date: item.eventDate || null,
-      latitude: item.coordinates?.lat ?? null,
-      longitude: item.coordinates?.lon ?? null,
-    }),
+  return sendJson("/api/updates", "POST", {
+    user_id: userId,
+    type_id: UPDATE_TYPE_IDS[item.type] || 5,
+    title: item.title,
+    description: item.description,
+    location: item.location || null,
+    severity: item.severity || null,
+    event_date: item.eventDate || null,
+    latitude: item.coordinates?.lat ?? null,
+    longitude: item.coordinates?.lon ?? null,
   });
 }
 
 // Change community update status in MySQL
-export async function changeUpdateStatus(id, status) {
-  return json(`/api/updates/${id}/status`, {
-    method: "PATCH",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      status,
-    }),
+export function changeUpdateStatus(id, status) {
+  return sendJson(`/api/updates/${id}/status`, "PATCH", {
+    status,
   });
 }
 
 // Delete a community update from MySQL
-export async function deleteUpdate(id) {
-  return json(`/api/updates/${id}`, {
-    method: "DELETE",
+export function deleteUpdate(id) {
+  return sendJson(`/api/updates/${id}`, "DELETE");
+}
+
+// ==========================================
+// USER PROFILE - MYSQL
+// ==========================================
+
+// Get user profile from MySQL
+export function getUserProfile(userId = DEMO_USER_ID) {
+  return json(`/api/users/${userId}`);
+}
+
+// Save or clear user profile in MySQL
+export function saveUserProfile(profile, userId = DEMO_USER_ID) {
+  return sendJson(`/api/users/${userId}`, "PUT", {
+    display_name: profile.display_name || "",
+    bio: profile.bio || "",
+    contact_number: profile.contact_number || "",
   });
 }
