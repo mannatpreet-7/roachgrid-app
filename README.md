@@ -1,131 +1,198 @@
-# RoachGrid React — Know every corner
+# RoachGrid — Local Discovery & Community Awareness Grid
 
-A React migration of [mannatpreet-7/roachgrid-app](https://github.com/mannatpreet-7/roachgrid-app), `main` at `57b6685b391eb97d673de205d9554760e20bd18b`.
+RoachGrid is a full-stack location-aware local discovery web application that brings nearby places, multi-stop driving routes, weather and air quality, regional culture, and community safety updates into one interface backed by MySQL and Geoapify.
 
-## Latest update — 25 October 2026
+## Live Demo
 
-**Start with [START_HERE.md](START_HERE.md).** This archive includes the editable app and the freshly compiled **ready-to-run/** copy for VS Code Live Server. Open the extracted folder containing package.json, not its parent.
+- **Production URL**: [https://roachgrid-production.up.railway.app](https://roachgrid-production.up.railway.app)
+- **Demo Access Note**: Production deployments are protected with **HTTP Basic Authentication** (`APP_PASSWORD`) covering both the React frontend and `/api/*` endpoints. Enter any username and the configured demo password when prompted by the browser.
 
-Added seven languages, emergency resources and local contacts, sourced area events/recommendations, a 2–6-stop planner, and the weather/air-quality dashboard. The existing five-page design and original culture entries are retained. See [CHANGELOG.md](CHANGELOG.md) for coverage and limitations.
+> RoachGrid is an academic DBMS/full-stack project using a shared demo user (`user_id = 1`) rather than multi-user login accounts, and community safety updates are unverified user-submitted reports rather than an emergency dispatch service.
 
-## Problem statement
-Local discovery often splits places, cultural context, weather and personal community notes across unrelated tools. RoachGrid brings them into one location-aware interface without pretending that browser-local content is a shared network.
+---
 
-**This is an academic, local-first prototype, not a production multi-user system or an emergency service.** No backend, authentication, cloud synchronization or official report verification is implemented.
+## Key Features
 
-## Safety and migration baseline
-The supplied main branch contained five HTML pages, CSS, JavaScript modules and `data/culture.json`. It did **not** contain the reported React sibling project, a package.json, App.jsx or ThemeContext.jsx. A separate Vite project was therefore necessary, rather than overwriting an existing React migration.
+- **Five-Page React App**: Overview (`/`), Explore (`/explore`), Culture (`/culture`), Updates (`/updates`), and Profile (`/profile`) with light/dark theme persistence and responsive navigation.
+- **Nearby-Place Discovery (Geoapify)**: Searches across 14 categories (`restaurants`, `cafes`, `street_food`, `attractions`, `hotels`, `hospitals`, `police`, `fire_station`, `ngo`, `banks_atms`, `parks`, `worship`, `schools`, `transport`) and 6 radii (`500 m` to `20 km`), with distance sorting, name filtering, numbered Leaflet markers, and `Powered by Geoapify` attribution.
+- **Multi-Stop Trip Planner & Geocoding**: Explicit location search via Nominatim, browser geolocation with accuracy warnings, and 2–6-stop driving routes via OSRM/FOSSGIS.
+- **Weather & Air Quality**: Current conditions, 5-day weather outlook, and US AQI / PM2.5 / PM10 forecasts via Open-Meteo.
+- **Culture & Phrasebook**: Searchable phrasebook across 7 regional languages, festival listings, clipboard copy, and MySQL-persisted cultural favorites.
+- **Community Updates & Safety**: Create, filter, resolve/reopen, and delete community updates and safety reports in MySQL, alongside curated area events, Geoapify-backed recommendations, and browser-local emergency contacts.
+- **MySQL Persistence + Offline Fallback**: Saved places, cultural favorites, community updates, and user profile persist in MySQL, while `localStorage` retains theme/location preferences, expiring API caches, and a read fallback when the backend is unavailable.
 
-- Source was cloned read-only in practice to `/home/user/source-repo`; all implementation changes are in `/home/user/roachgrid-react`.
-- Source checkout remains clean and every tracked-file SHA-256 matches the baseline.
-- Your Windows `20-8` and any pre-existing Windows `roachgrid-react` folder were not accessible here and were not modified.
-- Nothing was committed or pushed to GitHub.
-- Original culture JSON is byte-for-byte preserved.
-- Copy this project to a **new** local sibling or back up your existing React folder first; do not overwrite unknown local migration work.
+---
 
-## Implemented features
-- Five React Router pages: Overview `/`, Explore `/explore`, Culture `/culture`, Updates `/updates`, My space `/profile`.
-- Shared layout, active navigation, collapsible mobile navigation, persistent light/dark appearance, skip link and keyboard focus styles.
-- Live Open-Meteo temperature and wind for the selected area, with loading/error/retry UI.
-- Leaflet/OpenStreetMap maps, numbered place markers, popups, marker/list selection, manual geocoding and explicit current-location requests.
-- All 14 original OSM categories, six search radii from 500 m to 20 km, local name filtering, distance/name sorting, saved places.
-- Trip planner inside Explore: origin/destination search, current-location origin, real OSRM driving geometry, distance and duration, endpoint-only failure fallback.
-- Local community forms, native and trimmed-text validation, category/severity filtering, sorting, timestamps, deletion, status changes and report map links.
-- Phrasebook search, source language groups, approximate source pronunciation, clipboard feedback, phrase/festival favorites, original lifestyle notes.
-- Browser-local profile, activity counts, saved places, cultural favorites, recent contributions, data export and confirmed data clearing.
-- API timeouts, HTTP/schema checks, expiring caches and stale-result guards; failed user-data writes never produce a success message.
+## Tech Stack
 
-## Preserved and deliberately changed
-Preserved the RoachGrid identity, terracotta/teal/paper palette, five information areas, Leaflet/OSM/Overpass/Nominatim/Open-Meteo integrations, all 14 original place categories, radius selection, localStorage concepts, theme preferences and original culture content.
+- **Frontend**: React 19, Vite 6, React Router 7, Leaflet 1.9, Lucide React
+- **Backend**: Node.js (20.19+), Express 5, `mysql2`, `dotenv`, `cors`
+- **Database**: MySQL 8+
+- **External APIs**: Geoapify Places API v2 (server-side proxy), OpenStreetMap Tiles, Nominatim (geocoding), OSRM / FOSSGIS (routing), Open-Meteo (weather & AQI)
+- **Testing & Tooling**: Vitest, Playwright, `@axe-core/playwright`, Prettier
 
-Deliberately **not** carried over:
-- Fictional seed posts appearing as live community reports.
-- Silent geolocation failure that resolves to New Delhi as though location succeeded.
-- Repeatable local “confirmations” suggesting community verification.
-- Client-side storage of a Google API key and direct Google web-service enrichment. A secure backend integration would be required before restoring that option; real photos/ratings are not implemented here.
-- Old imperative DOM animation/form/feed modules: replaced by React state and effects, rather than attaching duplicate DOM listeners.
+---
 
-Original browser-local contributions are **not automatically imported** into the new `app-v1` schema. The old list can contain indistinguishable seeded posts; copying those silently would misrepresent demo data as user reports. Old keys are not deleted. Data on another host/port is also isolated by browser origin.
+## Full-Stack Architecture
 
-## Technology
-React 19, Vite 6, JavaScript/JSX, React Router 7, Leaflet 1.9, Lucide icons, modern CSS, Fetch API, Geolocation API, localStorage, Vitest, Playwright, axe-core. No TypeScript or Next.js.
-
-## Run locally
-Prerequisites: Node.js **20.19+**, npm, a modern browser, internet for external APIs and map tiles. Geolocation requires localhost or HTTPS.
-
-```bash
-cd roachgrid-react
-npm ci
-npm run dev
-```
-Open the address printed by Vite (normally `http://localhost:5173`).
-
-```bash
-npm run build
-npm run preview
-```
-Deploy the generated `dist/` folder using an SPA fallback to `index.html`. `public/_redirects` supports Netlify-style hosts; configure the equivalent on other servers. The development server accepts preview hosts for Arena; do not expose it as a production server.
-
-## Test
-```bash
-npm test
-npx playwright install --with-deps chromium
-# Keep npm run dev -- --port 5173 running in another terminal:
-npm run test:e2e
-npm run test:live
-node tests/live-planner.cjs
-npm audit
-```
-Live tests contact public services: run sparingly. The deterministic browser suite intercepts external APIs with **test fixtures**, not application demo data. Its success does not prove provider availability. See [the full testing report](docs/TESTING.md).
-
-## Storage and privacy
-`roachgrid:app-v1` contains your profile, saves, favorites, personal emergency contacts and local contributions. `roachgrid:pref:theme` and `roachgrid:pref:last-position` hold preferences. `roachgrid:cache:*` contains expiring API results. Caches: weather/route 10 minutes, places 30 minutes, geocoding 24 hours.
-
-There are no secret API credentials. Your selected coordinates/searches are sent to the relevant weather, geocoding, places and routing providers; tiles reveal the map area. Do not submit confidential addresses. Anyone with access to this browser profile can access local data. Clearing profile/activity intentionally retains theme, location preferences and caches; browser site-data controls remove everything.
-
-## API service restrictions — important before deployment
-Nominatim is explicitly retained from the original project, not added as a generic autocomplete service. Searches are user-submitted, cached and queued at most once per 1.1 seconds **in one page instance**. Read [its policy](https://operations.osmfoundation.org/policies/nominatim/): one request/sec is an application-wide ceiling, valid Referer/User-Agent and attribution are required, and autocomplete is prohibited. Multiple users/tabs require a shared rate-limiting proxy or an alternative/self-hosted provider. The public service also requires the ability to switch providers without an app update; implement that in a runtime-configured proxy before public deployment. `.env.example` offers build-time endpoint configuration for this academic version, not full deployment policy compliance.
-
-[FOSSGIS routing](https://routing.openstreetmap.de/about.html) likewise limits requests to one/sec, requires attribution and a “fix the map” link, has no availability guarantee and logs submitted endpoints. Routes are queued locally and cached. Do not load-test these services. Follow [OSM tile policy](https://operations.osmfoundation.org/policies/tiles/); no offline prefetching is implemented.
-
-## Structure
 ```text
-roachgrid-react/
-├── public/                 # Original data/culture.json, SPA redirects
+Browser (React SPA + Leaflet)
+   ├── /api/* (same-origin in production; Vite proxy -> :5000 in dev)
+   │      └── Express 5 (backend/server.js + backend/routes.js)
+   │             ├── Production Basic Auth guard (frontend + /api/*)
+   │             ├── Per-IP rate limiter (30 req/min on /api/nearby-places)
+   │             ├── Geoapify Places API v2 (server-side GEOAPIFY_API_KEY)
+   │             ├── MySQL connection pool (mysql2/promise)
+   │             └── Static SPA serving (dist/ in production)
+   └── Direct public client calls (Open-Meteo, Nominatim, OSRM, OSM tiles)
+```
+
+### Project Structure
+
+```text
+roachgrid-recovery/
+├── backend/
+│   ├── server.js          # Express app, Basic Auth, MySQL pool, static dist/ SPA
+│   ├── routes.js          # Geoapify /api/nearby-places + MySQL CRUD endpoints
+│   ├── package.json
+│   └── .env               # Local secrets (gitignored)
+├── public/data/           # Static culture, language, events & recommendation JSON
 ├── src/
-│   ├── api/services.js     # Places, weather, search, geolocation, routing
-│   ├── components/
-│   │   ├── layout/Layout.jsx
-│   │   ├── maps/MapView.jsx
-│   │   ├── forms/LocationSearch.jsx
-│   │   └── UI.jsx          # Titles, async/empty states, error boundary
-│   ├── context/AppContext.jsx
-│   ├── hooks/              # useAsync and useDebounced
-│   ├── pages/              # Home, Explore, Culture, Updates, Profile
-│   ├── utils/storage.js
-│   ├── styles/app.css
+│   ├── api/               # services.js (API & MySQL helpers), environment.js
+│   ├── components/        # Layout, MapView, LocationSearch, MultiStopPlanner, panels
+│   ├── context/           # AppContext.jsx (MySQL hydration + localStorage fallback)
+│   ├── hooks/             # useAsync, useCulture, useDebounced
+│   ├── pages/             # Home, Explore, Culture, Updates, Profile
+│   ├── utils/storage.js   # Expiring cache, distance(), localStorage helpers
 │   ├── App.jsx
 │   └── main.jsx
-├── tests/                  # Unit, deterministic browser and live smoke scripts
-├── docs/                   # Architecture, APIs, QA, syllabus, viva, handoff
-├── package.json / package-lock.json
-└── vite.config.js / vitest.config.js / playwright.config.js
+├── tests/
+│   ├── unit.test.js       # 27 Vitest unit tests (services, storage, backend routes)
+│   └── browser/app.spec.js# Playwright browser tests
+└── package.json           # Root scripts & runtime dependencies for Railway
 ```
 
-## Verified status and known limitations
-Production and Live Server builds pass; 23 unit tests and 23 browser tests pass (2026-10-25). Automated axe checks find no A/AA violations in the five default page views in light/dark themes; this is not an accessibility certification.
+---
 
-Live browser weather and map tiles loaded. Live geocoding + driving route were exercised successfully (see `docs/live-planner.json`). Overpass returned 502/timeout in this environment; successful live place discovery remains **unverified**, while fixture-driven success, failure, empty and retry behavior passes. No substitute places are inserted.
+## Database Schema (8 Tables / Objects)
 
-Routing is driving only, no live traffic, turn-by-turn guidance, offline map or route guarantees. Routes may be inaccurate or unavailable. Culture content has not been independently language/fact-reviewed: original mixed-language grouping and generic harvest-fair entry are explicitly caveated. No actual GPS device or real user permission prompt was tested; browser geolocation was simulated. Tests cover Chromium, not Safari/Firefox or physical mobile devices. Local state has no cross-tab conflict resolution. Maps remain the provider’s light tile style even in dark UI. Source history/photos, OAuth, shared moderation, geofence alerts and push notifications are not implemented.
+The MySQL database (`roachgrid`) contains 8 tables/views:
 
-## Future improvements
-Policy-compliant shared API gateway with runtime provider switching, real backend and authentication only if needed, moderation/verification, culture review with citations, expanded browser/device and screen-reader testing, secure optional photo provider, cross-tab throttling, import/export schema versioning, route instructions and better long-trip viewport management. No AI/ML feature is claimed; this frontend can later support an independently evaluated recommendation model.
+1. **`users`**: `user_id` (PK), `email`, `password_hash`, `display_name`, `bio`, `contact_number`, `created_at`
+2. **`categories`**: `category_id` (PK), `category_name` (`1`–`7`)
+3. **`places`**: `place_id` (PK), `external_id`, `source`, `category_id` (FK), `name`, `address`, `latitude`, `longitude`
+4. **`saved_places`**: `user_id` (PK), `place_id` (PK), `saved_at`
+5. **`cultural_favorites`**: `favorite_id` (PK), `user_id` (FK), `content_type` (`'phrase' | 'festival'`), `content_key`, `saved_at`
+6. **`update_types`**: `type_id` (PK), `type_name`
+7. **`updates`**: `update_id` (PK), `user_id` (FK), `type_id` (FK), `title`, `description`, `location`, `severity`, `status`, `verified`, `event_date`, `latitude`, `longitude`, `created_at`
+8. **`update_details`** (view): `update_id`, `title`, `display_name`, `type_name`, `status`, `severity`
 
-## Academic documentation
-- [Architecture](docs/ARCHITECTURE.md)
-- [API documentation](docs/API_DOCUMENTATION.md)
-- [Actual test report](docs/TESTING.md)
-- [Syllabus mapping](docs/SYLLABUS_MAPPING.md)
-- [Viva preparation and presentation flow](docs/VIVA_PREPARATION.md)
-- [Final handoff and file manifest](docs/HANDOFF.md)
+---
+
+## API Endpoints
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/api/db-test` | Verify MySQL pool connectivity and active database name |
+| `GET` | `/api/nearby-places` | Query Geoapify Places API (`lat`, `lon`, `radius`, `category`), rate-limited (`30`/min/IP) |
+| `POST` | `/api/places/upsert` | Insert or retrieve a place in `places` |
+| `GET` | `/api/places` | List stored places joined with category names |
+| `GET` | `/api/categories` | List categories from `categories` |
+| `GET` | `/api/users/:userId/saved-places` | List saved places for a user |
+| `POST` | `/api/saved-places` | Save a place (prevents duplicate `(user_id, place_id)`) |
+| `DELETE` | `/api/saved-places` | Remove a saved place |
+| `GET` | `/api/users/:userId/cultural-favorites` | List saved phrase/festival keys for a user |
+| `POST` | `/api/cultural-favorites` | Save a cultural favorite |
+| `DELETE` | `/api/cultural-favorites` | Remove a cultural favorite |
+| `GET` | `/api/updates` | List community updates ordered newest first |
+| `POST` | `/api/updates` | Create a new community update |
+| `PATCH` | `/api/updates/:updateId/status` | Update status (`open` or `resolved`) |
+| `DELETE` | `/api/updates/:updateId` | Delete a community update |
+| `GET` | `/api/users/:userId` | Fetch user profile |
+| `PUT` | `/api/users/:userId` | Update or clear user profile |
+
+---
+
+## Local Installation & Setup
+
+### Prerequisites
+- Node.js **20.19+** and npm
+- A running MySQL instance loaded with the RoachGrid schema
+- A [Geoapify](https://www.geoapify.com/) API key
+
+### 1. Install Dependencies
+
+```bash
+npm ci
+npm --prefix backend ci
+```
+
+### 2. Configure Environment Variables
+
+Create `backend/.env` (never commit this file):
+
+```env
+PORT=5000
+DB_HOST=127.0.0.1
+DB_PORT=3306
+DB_USER=your_mysql_user
+DB_PASSWORD=your_mysql_password
+DB_NAME=roachgrid
+GEOAPIFY_API_KEY=your_geoapify_api_key
+```
+
+### 3. Run Locally
+
+Start the backend server and Vite dev server in two terminals:
+
+```bash
+# Terminal 1 — Express backend (http://localhost:5000)
+npm start
+
+# Terminal 2 — Vite frontend with /api proxy (http://localhost:5173)
+npm run dev
+```
+
+Open `http://localhost:5173`. In development (`NODE_ENV !== "production"`), password protection is disabled and `GET /` on port `5000` returns a JSON health status.
+
+---
+
+## Railway Deployment
+
+Express serves the built React `dist/` bundle directly with SPA routing fallback alongside `/api/*`.
+
+- **Build Command**: `npm run build:deploy` (installs backend dependencies and runs `vite build`)
+- **Start Command**: `npm start` (runs `node backend/server.js`)
+
+### Required Railway Environment Variables
+
+| Variable | Description |
+| --- | --- |
+| `NODE_ENV` | Set to `production` to enable `dist/` serving, SPA routing, and Basic Auth |
+| `APP_PASSWORD` | Password required for HTTP Basic Auth across frontend and `/api/*` |
+| `GEOAPIFY_API_KEY` | Geoapify Places API key (kept strictly server-side) |
+| `DB_HOST` | MySQL hostname |
+| `DB_PORT` | MySQL port (defaults to `3306`) |
+| `DB_USER` | MySQL username |
+| `DB_PASSWORD` | MySQL password |
+| `DB_NAME` | MySQL database name |
+| `PORT` | Injected automatically by Railway (defaults to `5000`) |
+| `CORS_ORIGIN` | Optional; only needed if serving the frontend from a separate origin |
+
+---
+
+## Testing & Verification
+
+```bash
+# Unit tests (27 passing tests covering storage, frontend services, and /api/nearby-places)
+npm test
+
+# Production bundle build
+npm run build
+
+# Code formatting check
+npm run format:check
+
+# Playwright browser suite (requires running Vite dev server on :5173 and Playwright browsers)
+npm run test:e2e
+```
