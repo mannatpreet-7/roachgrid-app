@@ -25,6 +25,39 @@ module.exports = function registerRoutes(app, db) {
         return { userId, contentType, contentKey };
     }
 
+    const GEOAPIFY_WINDOW_MS = 60000;
+    const GEOAPIFY_MAX_REQUESTS = 30;
+    const geoapifyLimits = new Map();
+
+    function isRateLimited(ip) {
+        const now = Date.now();
+
+        if (geoapifyLimits.size > 500) {
+            for (const [key, entry] of geoapifyLimits) {
+                if (entry.resetAt <= now) {
+                    geoapifyLimits.delete(key);
+                }
+            }
+        }
+
+        const current = geoapifyLimits.get(ip);
+
+        if (!current || current.resetAt <= now) {
+            geoapifyLimits.set(ip, {
+                count: 1,
+                resetAt: now + GEOAPIFY_WINDOW_MS
+            });
+            return false;
+        }
+
+        if (current.count >= GEOAPIFY_MAX_REQUESTS) {
+            return true;
+        }
+
+        current.count += 1;
+        return false;
+    }
+
     const GEOAPIFY_CATEGORIES = {
         restaurants: "catering.restaurant",
         cafes: "catering.cafe",
@@ -47,6 +80,14 @@ module.exports = function registerRoutes(app, db) {
     // ==========================================
 
     app.get("/api/nearby-places", async (req, res) => {
+        if (isRateLimited(req.ip || "local")) {
+            res.set?.("Retry-After", "60");
+            return res.status(429).json({
+                message:
+                    "Too many nearby-place requests. Please wait a minute and retry."
+            });
+        }
+
         const lat = Number(req.query.lat);
         const lon = Number(req.query.lon);
         const radius = Number(req.query.radius);
